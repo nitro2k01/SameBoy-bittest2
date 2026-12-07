@@ -821,6 +821,13 @@ static inline uint8_t fetcher_y(GB_gameboy_t *gb)
     return gb->wx_triggered? gb->window_y : gb->current_line + gb->io_registers[GB_IO_SCY];
 }
 
+/* A PPU VRAM access through the (possibly faulty) VRAM bus. addr includes the
+   bank bit (0x2000), which is internal and not affected by address faults. */
+static inline uint8_t ppu_vram(const GB_gameboy_t *gb, uint16_t addr)
+{
+    return gb->vram[addr | gb->bus_faults.vram_address] | gb->bus_faults.vram_data;
+}
+
 static inline uint8_t vram_read(GB_gameboy_t *gb, uint16_t addr)
 {
     if (unlikely(gb->vram_ppu_blocked)) {
@@ -854,9 +861,9 @@ static inline uint8_t vram_read(GB_gameboy_t *gb, uint16_t addr)
         else {
             addr |= ((gb->dma_current_src - offset) & 0x1FFF);
         }
-        gb->oam[gb->dma_current_dest - offset] = gb->vram[(addr & 0x1FFF) | (gb->cgb_vram_bank? 0x2000 : 0)];
+        gb->oam[gb->dma_current_dest - offset] = ppu_vram(gb, (addr & 0x1FFF) | (gb->cgb_vram_bank? 0x2000 : 0));
     }
-    return gb->vram[addr];
+    return ppu_vram(gb, addr);
 }
 
 typedef enum {
@@ -1134,8 +1141,8 @@ static inline uint8_t flip(uint8_t x)
 
 static inline void get_tile_data(const GB_gameboy_t *gb, uint8_t tile_x, uint8_t y, uint16_t map, uint8_t *attributes, uint8_t *data0, uint8_t *data1)
 {
-    uint8_t current_tile = gb->vram[map + (tile_x & 0x1F) + y / 8 * 32];
-    *attributes = GB_is_cgb(gb)? gb->vram[0x2000 + map + (tile_x & 0x1F) + y / 8 * 32] : 0;
+    uint8_t current_tile = ppu_vram(gb, map + (tile_x & 0x1F) + y / 8 * 32);
+    *attributes = GB_is_cgb(gb)? ppu_vram(gb, 0x2000 + map + (tile_x & 0x1F) + y / 8 * 32) : 0;
     
     uint16_t tile_address = 0;
     
@@ -1153,8 +1160,8 @@ static inline void get_tile_data(const GB_gameboy_t *gb, uint8_t tile_x, uint8_t
         y_flip = 0x7;
     }
     
-    *data0 = gb->vram[tile_address +  ((y & 7) ^ y_flip) * 2];
-    *data1 = gb->vram[tile_address +  ((y & 7) ^ y_flip) * 2 + 1];
+    *data0 = ppu_vram(gb, tile_address +  ((y & 7) ^ y_flip) * 2);
+    *data1 = ppu_vram(gb, tile_address +  ((y & 7) ^ y_flip) * 2 + 1);
     
     if (*attributes & 0x20) {
         *data0 = flip(*data0);
@@ -1190,8 +1197,8 @@ static void render_line(GB_gameboy_t *gb)
             gb->n_visible_objs--;
             
             uint16_t line_address = get_object_line_address(gb, object->y, object->tile, object->flags);
-            uint8_t data0 = gb->vram[line_address];
-            uint8_t data1 = gb->vram[line_address + 1];
+            uint8_t data0 = ppu_vram(gb, line_address);
+            uint8_t data1 = ppu_vram(gb, line_address + 1);
             if (gb->n_visible_objs == 0) {
                 gb->data_for_sel_glitch = data1;
             }
@@ -1354,8 +1361,8 @@ static void render_line_sgb(GB_gameboy_t *gb)
             gb->n_visible_objs--;
             
             uint16_t line_address = get_object_line_address(gb, object->y, object->tile, object->flags);
-            uint8_t data0 = gb->vram[line_address];
-            uint8_t data1 = gb->vram[line_address + 1];
+            uint8_t data0 = ppu_vram(gb, line_address);
+            uint8_t data1 = ppu_vram(gb, line_address + 1);
             if (object->flags & 0x20) {
                 data0 = flip(data0);
                 data1 = flip(data1);
@@ -2021,7 +2028,7 @@ void GB_display_run(GB_gameboy_t *gb, unsigned cycles, bool force)
                                             gb->object_priority == GB_OBJECT_PRIORITY_INDEX? gb->visible_objs[gb->n_visible_objs - 1] : 0,
                                             gb->object_flags & 0x20);
 
-                    gb->data_for_sel_glitch = gb->vram_ppu_blocked? 0xFF : gb->vram[gb->object_low_line_address + 1];
+                    gb->data_for_sel_glitch = gb->vram_ppu_blocked? 0xFF : ppu_vram(gb, gb->object_low_line_address + 1);
                     gb->n_visible_objs--;
                 }
                 

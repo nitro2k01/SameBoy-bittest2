@@ -1946,6 +1946,7 @@ static const struct menu_item keyboard_menu[] = {
     {"Slow-Motion:", modify_key, key_name,},
     {"Rapid A:", modify_key, key_name,},
     {"Rapid B:", modify_key, key_name,},
+    {"Trigger Glitch:", modify_key, key_name,},
     {"Back", enter_controls_menu},
     {NULL,}
 };
@@ -3011,6 +3012,7 @@ void run_gui(bool is_running)
                                            "Hotkey 2",
                                            "Rapid A",
                                            "Rapid B",
+                                           "Trigger Glitch",
                                            "",
                                       }) [joypad_configuration_progress],
                                       gui_palette_native[3], gui_palette_native[0], STYLE_CENTER);

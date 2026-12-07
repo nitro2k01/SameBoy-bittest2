@@ -857,6 +857,12 @@ struct GB_gameboy_internal_s {
         bool returned_open_bus;
         uint16_t addr_for_hdma_conflict;
         bool during_div_write;
+        
+        /* Simulated bus faults */
+        GB_bus_faults_t bus_faults;
+        uint16_t effective_cart_address_fault; // Static | intermittent (when active)
+        uint8_t effective_cart_data_fault;
+        uint32_t cart_glitch_countdown; // In 8MHz ticks
                
         /* Thread safety (debug only) */
         void *running_thread_id;

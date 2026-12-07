@@ -22,6 +22,8 @@
 #endif
 
 static bool stop_on_start = false;
+static GB_bus_faults_t bus_faults;
+static void trigger_cart_glitch(void);
 GB_gameboy_t gb;
 static bool paused = false;
 static uint32_t pixel_buffer_1[256 * 224], pixel_buffer_2[256 * 224];
@@ -472,6 +474,11 @@ static void handle_events(GB_gameboy_t *gb)
                     rapid_b_count = 0;
                     GB_set_key_state(gb, GB_KEY_B, event.type == SDL_JOYBUTTONDOWN);
                 }
+                else if (button == JOYPAD_BUTTON_TRIGGER_GLITCH) {
+                    if (event.type == SDL_JOYBUTTONDOWN) {
+                        trigger_cart_glitch();
+                    }
+                }
             }
             break;
                 
@@ -687,6 +694,11 @@ static void handle_events(GB_gameboy_t *gb)
                     rapid_b = event.type == SDL_KEYDOWN;
                     rapid_b_count = 0;
                     GB_set_key_state(gb, GB_KEY_B, event.type == SDL_KEYDOWN);
+                }
+                else if (event.key.keysym.scancode == configuration.keys_2[GB_CONF_KEYS2_TRIGGER_GLITCH]) {
+                    if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                        trigger_cart_glitch();
+                    }
                 }
                 else {
                     for (unsigned i = 0; i < GB_KEY_MAX; i++) {
@@ -1194,6 +1206,7 @@ restart:;
         
         GB_debugger_set_reload_callback(&gb, debugger_reload_callback);
     }
+    GB_set_bus_faults(&gb, &bus_faults);
     if (stop_on_start) {
         stop_on_start = false;
         GB_debugger_break(&gb);
@@ -1316,6 +1329,84 @@ static void stop_recording(void)
     GB_stop_audio_recording(&gb);
 }
 
+/* Parses a fault mask: 0x-prefixed hexadecimal, b-prefixed binary, or decimal.
+   Exits with an error message if the value is malformed or out of range. */
+static uint16_t parse_fault_mask(const char *option, const char *value, unsigned max)
+{
+    const char *digits = value;
+    unsigned base = 10;
+    if (value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) {
+        digits = value + 2;
+        base = 16;
+    }
+    else if (value[0] == 'b' || value[0] == 'B') {
+        digits = value + 1;
+        base = 2;
+    }
+    else if (value[0] == '0' && (value[1] == 'b' || value[1] == 'B')) {
+        digits = value + 2;
+        base = 2;
+    }
+    
+    char *end = NULL;
+    unsigned long mask = 0;
+    if (*digits && *digits != '-' && *digits != '+') {
+        mask = strtoul(digits, &end, base);
+    }
+    if (!end || *end || mask > max) {
+        fprintf(stderr, "Invalid value '%s' for %s: expected a mask between 0x0 and 0x%X (0x-prefixed hex, b-prefixed binary, or decimal)\n",
+                value, option, max);
+        exit(1);
+    }
+    return mask;
+}
+
+static bool get_fault_option(const char *option, unsigned max, int *argc, char **argv, uint16_t *out);
+
+static void parse_bus_fault_options(int *argc, char **argv)
+{
+    uint16_t value;
+    if (get_fault_option("--cart-addr-fault",        0xFFFF, argc, argv, &value)) bus_faults.cart_address = value;
+    if (get_fault_option("--cart-data-fault",        0xFF,   argc, argv, &value)) bus_faults.cart_data = value;
+    if (get_fault_option("--wram-addr-fault",        0x1FFF, argc, argv, &value)) bus_faults.wram_address = value;
+    if (get_fault_option("--wram-data-fault",        0xFF,   argc, argv, &value)) bus_faults.wram_data = value;
+    if (get_fault_option("--vram-addr-fault",        0x1FFF, argc, argv, &value)) bus_faults.vram_address = value;
+    if (get_fault_option("--vram-data-fault",        0xFF,   argc, argv, &value)) bus_faults.vram_data = value;
+    if (get_fault_option("--cart-glitch-addr-fault", 0xFFFF, argc, argv, &value)) bus_faults.cart_glitch_address = value;
+    if (get_fault_option("--cart-glitch-data-fault", 0xFF,   argc, argv, &value)) bus_faults.cart_glitch_data = value;
+}
+
+static void print_bus_faults(void)
+{
+    if (!(bus_faults.cart_address || bus_faults.cart_data ||
+          bus_faults.wram_address || bus_faults.wram_data ||
+          bus_faults.vram_address || bus_faults.vram_data ||
+          bus_faults.cart_glitch_address || bus_faults.cart_glitch_data)) {
+        return;
+    }
+    fprintf(stderr, "Simulated bus faults (OR masks):\n"
+                    "  Cartridge address: $%04X  data: $%02X\n"
+                    "  WRAM address:      $%04X  data: $%02X\n"
+                    "  VRAM address:      $%04X  data: $%02X\n"
+                    "  Cartridge glitch address: $%04X  data: $%02X (%d ms per trigger)\n",
+            bus_faults.cart_address, bus_faults.cart_data,
+            bus_faults.wram_address, bus_faults.wram_data,
+            bus_faults.vram_address, bus_faults.vram_data,
+            bus_faults.cart_glitch_address, bus_faults.cart_glitch_data,
+            GB_CART_GLITCH_DURATION_MS);
+}
+
+static void trigger_cart_glitch(void)
+{
+    GB_trigger_cart_glitch(&gb);
+    if (!bus_faults.cart_glitch_address && !bus_faults.cart_glitch_data) {
+        show_osd_text("Glitch (no masks set)");
+    }
+    else {
+        show_osd_text("Glitch!");
+    }
+}
+
 static bool get_arg_flag(const char *flag, int *argc, char **argv)
 {
     for (unsigned i = 1; i < *argc; i++) {
@@ -1339,6 +1430,18 @@ static const char *get_arg_option(const char *option, int *argc, char **argv)
         }
     }
     return NULL;
+}
+
+static bool get_fault_option(const char *option, unsigned max, int *argc, char **argv, uint16_t *out)
+{
+    bool found = false;
+    const char *value;
+    // Later occurrences override earlier ones
+    while ((value = get_arg_option(option, argc, argv))) {
+        *out = parse_fault_mask(option, value, max);
+        found = true;
+    }
+    return found;
 }
 
 #ifdef __APPLE__
@@ -1455,13 +1558,24 @@ int main(int argc, char **argv)
     bool fullscreen = get_arg_flag("--fullscreen", &argc, argv) || get_arg_flag("-f", &argc, argv);
     bool nogl = get_arg_flag("--nogl", &argc, argv);
     stop_on_start = get_arg_flag("--stop-debugger", &argc, argv) || get_arg_flag("-s", &argc, argv);
-    
+    parse_bus_fault_options(&argc, argv);
 
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
         fprintf(stderr, "SameBoy v" GB_VERSION "\n");
-        fprintf(stderr, "Usage: %s [--fullscreen|-f] [--nogl] [--stop-debugger|-s] [--model <model>] <rom>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--fullscreen|-f] [--nogl] [--stop-debugger|-s] [--model <model>]\n"
+                        "          [--cart-addr-fault <mask>] [--cart-data-fault <mask>]\n"
+                        "          [--wram-addr-fault <mask>] [--wram-data-fault <mask>]\n"
+                        "          [--vram-addr-fault <mask>] [--vram-data-fault <mask>]\n"
+                        "          [--cart-glitch-addr-fault <mask>] [--cart-glitch-data-fault <mask>] <rom>\n"
+                        "\n"
+                        "Bus fault masks are OR-ed onto the address or data of every access on the\n"
+                        "respective bus, and may be given as 0x-prefixed hex, b-prefixed binary or\n"
+                        "decimal. Address masks: cart 0x0-0xFFFF, WRAM/VRAM 0x0-0x1FFF; data masks:\n"
+                        "0x0-0xFF. The cart-glitch masks are applied for %d ms each time the\n"
+                        "Trigger Glitch key is pressed.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
         exit(1);
     }
+    print_bus_faults();
     
     if (argc == 2) {
         filename = argv[1];
@@ -1520,6 +1634,9 @@ int main(int argc, char **argv)
         // Fix broken defaults, keys 12-31 should be unmapped by default
         if (configuration.joypad_configuration[31] == 0) {
             memset(configuration.joypad_configuration + 12 , -1, 32 - 12);
+        }
+        if (configuration.keys_2[GB_CONF_KEYS2_TRIGGER_GLITCH] == 0) {
+            configuration.keys_2[GB_CONF_KEYS2_TRIGGER_GLITCH] = SDL_SCANCODE_G;
         }
         if ((configuration.agb_revision & ~GB_MODEL_GBP_BIT) != GB_MODEL_AGB_A) {
             configuration.agb_revision = GB_MODEL_AGB_A;
