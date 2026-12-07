@@ -30,6 +30,50 @@ Features currently supported only with the Cocoa version:
  
 [Read more](https://sameboy.github.io/features/).
 
+## Bus fault simulation (SameBoy-bittest2 modifications)
+
+> **Note:** The modifications described in this section were made by Claude AI (Anthropic's AI assistant), working at the direction of the repository owner. They are specific to this fork and are not part of upstream SameBoy.
+
+This fork can simulate hardware faults in the external address and data buses, for example a bad contact at the cartridge edge connector or a broken trace between the CPU and a RAM chip. Each fault is an OR mask. Every access on the affected bus has its address or data OR-ed with the mask, which simulates lines stuck high.
+
+### Fault types
+
+| Switch | Bus | Allowed mask | Affects |
+|---|---|---|---|
+| `--cart-addr-fault` | Cartridge address (A0-A14) | `0x0000-0x7FFF` | ROM, MBC register writes and cartridge SRAM: CPU reads, writes and instruction fetches, plus OAM DMA and HDMA source reads |
+| `--cart-data-fault` | Cartridge data | `0x00-0xFF` | Same as above, for both reads and writes |
+| `--wram-addr-fault` | CPU ↔ WRAM address (A0-A12) | `0x0000-0x1FFF` | WRAM and echo WRAM, all access types |
+| `--wram-data-fault` | CPU ↔ WRAM data | `0x00-0xFF` | WRAM and echo WRAM, for both reads and writes |
+| `--vram-addr-fault` | VRAM address (A0-A12) | `0x0000-0x1FFF` | CPU accesses, HDMA writes and all PPU fetches (tiles, maps, sprites) |
+| `--vram-data-fault` | VRAM data | `0x00-0xFF` | CPU accesses, HDMA writes and all PPU fetches |
+| `--cart-glitch-addr-fault` | Cartridge address, intermittent | `0x0000-0x7FFF` | Like `--cart-addr-fault`, but only while a glitch is triggered |
+| `--cart-glitch-data-fault` | Cartridge data, intermittent | `0x00-0xFF` | Like `--cart-data-fault`, but only while a glitch is triggered |
+
+Masks can be written as hexadecimal with a `0x` prefix (`0x10`), binary with a `b` prefix (`b10000`, or `0b10000`), or plain decimal. An invalid or out-of-range value stops the program with an error message. At startup, the active masks are printed to the terminal.
+
+Notes on behaviour:
+ * Accesses to the boot ROM, OAM, IO registers and HRAM happen inside the CPU and are never affected.
+ * The cartridge decodes the faulty address again. ROM-area accesses always stay in the ROM/MBC area. An SRAM access whose faulty address leaves `$A000-$BFFF` (for example with A14 stuck high) selects nothing on the cartridge: reads return open bus and writes are dropped. MBC register writes are affected too, so a fault can change bank switching.
+ * The WRAM address fault applies to the 13 address lines going to the WRAM chip, so an echo RAM access can never turn into an OAM, IO or HRAM access. On CGB, forcing A12 high sends bank 0 accesses to the currently selected switchable bank.
+ * The VRAM address fault doesn't affect the CGB VRAM bank bit, because that is internal to the CPU.
+ * Fault settings are not stored in save states, and they persist across resets. The debugger's tileset/tilemap viewers still show the raw memory contents.
+
+### Trigger Glitch
+
+The intermittent cartridge faults simulate briefly dislodging the cartridge. Each press of the **Trigger Glitch** input applies `--cart-glitch-addr-fault` and `--cart-glitch-data-fault` for 5 ms of emulated time, in both single and double speed mode. If static cartridge faults are also set, both are applied together while the glitch is active.
+
+The default key is **G**. You can rebind it under Controls → Keyboard, and it can also be mapped to a gamepad button. Holding the key down doesn't retrigger it.
+
+### Examples
+
+```
+sameboy --cart-addr-fault 0x0040 game.gb
+sameboy --wram-data-fault b00000001 --vram-addr-fault 0x0100 game.gbc
+sameboy --cart-glitch-addr-fault 0x7FFF --cart-glitch-data-fault 0xFF game.gb
+```
+
+The command-line switches and the Trigger Glitch input are only available in the SDL frontend. The fault simulation itself lives in the core and is exposed through `GB_set_bus_faults()`, `GB_get_bus_faults()`, `GB_trigger_cart_glitch()` and `GB_is_cart_glitch_active()` in `Core/memory.h`.
+
 ## Compatibility
 SameBoy passes all of [blargg's test ROMs](http://gbdev.gg8.se/wiki/articles/Test_ROMs#Blargg.27s_tests), all of [mooneye-gb's](https://github.com/Gekkio/mooneye-gb) tests (Some tests require the original boot ROMs), and all of [Wilbert Pol's tests](https://github.com/wilbertpol/mooneye-gb/tree/master/tests/acceptance). SameBoy should work with most games and demos, please [report](https://github.com/LIJI32/SameBoy/issues/new) any broken ROM. The latest results for SameBoy's automatic tester are available [here](https://sameboy.github.io/automation/).
 
