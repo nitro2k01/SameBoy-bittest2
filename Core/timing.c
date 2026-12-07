@@ -550,6 +550,10 @@ void GB_advance_cycles(GB_gameboy_t *gb, uint8_t cycles)
         }
     }
     
+    if (unlikely(gb->cart_glitch_countdown)) {
+        GB_cart_glitch_run(gb, cycles);
+    }
+    
     GB_joypad_run(gb, cycles);
     GB_apu_run(gb, false);
     GB_display_run(gb, cycles, false);

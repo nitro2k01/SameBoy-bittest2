@@ -16,6 +16,9 @@ configuration_t configuration =
     .keys_2 = {
         SDL_SCANCODE_TAB,
         SDL_SCANCODE_LSHIFT,
+        0, // Rapid A
+        0, // Rapid B
+        SDL_SCANCODE_G, // Trigger glitch
     },
     .joypad_configuration = {
         13,

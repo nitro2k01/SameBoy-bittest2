@@ -268,16 +268,15 @@ static bool is_addr_in_dma_use(GB_gameboy_t *gb, uint16_t addr)
     return bus_for_addr(gb, addr) == bus_for_addr(gb, gb->dma_current_src);
 }
 
-static uint8_t read_rom(GB_gameboy_t *gb, uint16_t addr)
+static inline bool is_boot_rom_mapped(GB_gameboy_t *gb, uint16_t addr)
 {
-    if (addr < 0x100 && !gb->boot_rom_finished) {
-        return gb->boot_rom[addr];
-    }
+    if (gb->boot_rom_finished) return false;
+    if (addr < 0x100) return true;
+    return addr >= 0x200 && addr < 0x900 && GB_is_cgb(gb);
+}
 
-    if (addr >= 0x200 && addr < 0x900 && GB_is_cgb(gb) && !gb->boot_rom_finished) {
-        return gb->boot_rom[addr];
-    }
-
+static uint8_t read_cart_rom0(GB_gameboy_t *gb, uint16_t addr)
+{
     if (!gb->rom_size) {
         return 0xFF;
     }
@@ -291,7 +290,7 @@ static uint8_t read_mbc_rom(GB_gameboy_t *gb, uint16_t addr)
     return gb->rom[effective_address & (gb->rom_size - 1)];
 }
 
-static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
+static uint8_t read_vram_internal(GB_gameboy_t *gb, uint16_t addr)
 {
     if (likely(!GB_is_dma_active(gb))) {
         /* Prevent syncing from a DMA read. Batching doesn't happen during DMA anyway. */
@@ -300,7 +299,7 @@ static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
     else {
         if (unlikely((gb->dma_current_dest & 0xE000) == 0x8000)) {
             // TODO: verify conflict behavior
-            return gb->cpu_vram_bus = gb->vram[(addr & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+            return gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
         }
     }
     
@@ -323,7 +322,7 @@ static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
             else if (gb->last_tile_data_address & 0x1000) {
                 if (gb->model >= GB_MODEL_CGB_E) {
                     uint8_t ret = gb->cpu_vram_bus;
-                    gb->cpu_vram_bus = gb->vram[(addr & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+                    gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
                     return ret;
                 }
                 return gb->cpu_vram_bus;
@@ -333,7 +332,12 @@ static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
             }
         }
     }
-    return gb->cpu_vram_bus = gb->vram[(addr & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+    return gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+}
+
+static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
+{
+    return read_vram_internal(gb, addr) | gb->bus_faults.vram_data;
 }
 
 static uint8_t read_mbc7_ram(GB_gameboy_t *gb, uint16_t addr)
@@ -468,6 +472,46 @@ static uint8_t read_banked_ram(GB_gameboy_t *gb, uint16_t addr)
     return gb->ram[(addr & 0x0FFF) + gb->cgb_ram_bank * 0x1000];
 }
 
+/* WRAM, as seen through the (possibly faulty) CPU <-> WRAM bus. The address
+   fault only affects the 13 address lines going to the chip, so an echo RAM
+   access can never turn into an OAM/IO/HRAM access. */
+static uint8_t read_wram(GB_gameboy_t *gb, uint16_t addr)
+{
+    addr = (addr | gb->bus_faults.wram_address) & 0x1FFF;
+    uint8_t ret = (addr & 0x1000)? read_banked_ram(gb, addr) : read_ram(gb, addr);
+    return ret | gb->bus_faults.wram_data;
+}
+
+/* Anything reaching the cartridge edge connector goes through here. The
+   (possibly faulty) address is decoded again by the cartridge. Only A0-A14
+   can be faulted, so ROM-area accesses always stay in the ROM/MBC area, while
+   SRAM-area accesses (/CS asserted) only reach the RAM while the address stays
+   in $A000-$BFFF (e.g. a stuck A14 makes it $E000-$FFFF, selecting nothing,
+   so reads see open bus and writes are dropped). */
+static uint8_t read_cart(GB_gameboy_t *gb, uint16_t addr)
+{
+    if (unlikely(is_boot_rom_mapped(gb, addr))) {
+        return gb->boot_rom[addr]; // Internal to the CPU
+    }
+    
+    uint16_t effective_addr = addr | gb->effective_cart_address_fault;
+    uint8_t ret;
+    if (addr < 0x8000 && effective_addr < 0x4000) {
+        ret = read_cart_rom0(gb, effective_addr);
+    }
+    else if (addr < 0x8000 && effective_addr < 0x8000) {
+        ret = read_mbc_rom(gb, effective_addr);
+    }
+    else if (addr >= 0xA000 && effective_addr >= 0xA000 && effective_addr < 0xC000) {
+        ret = read_mbc_ram(gb, effective_addr);
+    }
+    else {
+        gb->returned_open_bus = true;
+        ret = gb->data_bus;
+    }
+    return ret | gb->effective_cart_data_fault;
+}
+
 static inline void sync_ppu_if_needed(GB_gameboy_t *gb, uint8_t register_accessed)
 {
     switch (register_accessed) {
@@ -540,7 +584,7 @@ internal uint8_t GB_read_oam(GB_gameboy_t *gb, uint8_t addr)
 static uint8_t read_high_memory(GB_gameboy_t *gb, uint16_t addr)
 {
     if (addr < 0xFE00) {
-        return read_banked_ram(gb, addr);
+        return read_wram(gb, addr);
     }
 
     if (addr < 0xFF00) {
@@ -757,12 +801,12 @@ static uint8_t read_high_memory(GB_gameboy_t *gb, uint16_t addr)
 
 static read_function_t *const read_map[] =
 {
-    read_rom,         read_rom,         read_rom, read_rom,         /* 0XXX, 1XXX, 2XXX, 3XXX */
-    read_mbc_rom,     read_mbc_rom,     read_mbc_rom, read_mbc_rom, /* 4XXX, 5XXX, 6XXX, 7XXX */
+    read_cart,        read_cart,        read_cart, read_cart,       /* 0XXX, 1XXX, 2XXX, 3XXX */
+    read_cart,        read_cart,        read_cart, read_cart,       /* 4XXX, 5XXX, 6XXX, 7XXX */
     read_vram,        read_vram,                                    /* 8XXX, 9XXX */
-    read_mbc_ram,     read_mbc_ram,                                 /* AXXX, BXXX */
-    read_ram,         read_banked_ram,                              /* CXXX, DXXX */
-    read_ram,         read_high_memory,                             /* EXXX FXXX */
+    read_cart,        read_cart,                                    /* AXXX, BXXX */
+    read_wram,        read_wram,                                    /* CXXX, DXXX */
+    read_wram,        read_high_memory,                             /* EXXX FXXX */
 };
 
 void GB_set_read_memory_callback(GB_gameboy_t *gb, GB_read_memory_callback_t callback)
@@ -1021,7 +1065,7 @@ static void write_vram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
         //GB_log(gb, "Wrote %02x to %04x (VRAM) during mode 3\n", value, addr);
         return;
     }
-    gb->vram[(addr & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)] = value;
+    gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)] = value | gb->bus_faults.vram_data;
 }
 
 static bool huc3_write(GB_gameboy_t *gb, uint8_t value)
@@ -1327,6 +1371,31 @@ static void write_banked_ram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
     gb->ram[(addr & 0x0FFF) + gb->cgb_ram_bank * 0x1000] = value;
 }
 
+static void write_wram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+{
+    addr = (addr | gb->bus_faults.wram_address) & 0x1FFF;
+    value |= gb->bus_faults.wram_data;
+    if (addr & 0x1000) {
+        write_banked_ram(gb, addr, value);
+    }
+    else {
+        write_ram(gb, addr, value);
+    }
+}
+
+static void write_cart(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+{
+    uint16_t effective_addr = addr | gb->effective_cart_address_fault;
+    value |= gb->effective_cart_data_fault;
+    if (addr < 0x8000 && effective_addr < 0x8000) {
+        write_mbc(gb, effective_addr, value);
+    }
+    else if (addr >= 0xA000 && effective_addr >= 0xA000 && effective_addr < 0xC000) {
+        write_mbc_ram(gb, effective_addr, value);
+    }
+    /* Otherwise, no device on the cartridge is selected */
+}
+
 static void write_oam(GB_gameboy_t *gb, uint8_t addr, uint8_t value)
 {
     if (addr < 0xA0) {
@@ -1366,7 +1435,7 @@ static void write_high_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 {
     if (addr < 0xFE00) {
         GB_log(gb, "Wrote %02x to %04x (RAM Mirror)\n", value, addr);
-        write_banked_ram(gb, addr, value);
+        write_wram(gb, addr, value);
         return;
     }
 
@@ -1802,12 +1871,12 @@ static void write_high_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 
 static write_function_t *const write_map[] =
 {
-    write_mbc,         write_mbc,        write_mbc, write_mbc, /* 0XXX, 1XXX, 2XXX, 3XXX */
-    write_mbc,         write_mbc,        write_mbc, write_mbc, /* 4XXX, 5XXX, 6XXX, 7XXX */
+    write_cart,        write_cart,       write_cart, write_cart, /* 0XXX, 1XXX, 2XXX, 3XXX */
+    write_cart,        write_cart,       write_cart, write_cart, /* 4XXX, 5XXX, 6XXX, 7XXX */
     write_vram,        write_vram,                             /* 8XXX, 9XXX */
-    write_mbc_ram,     write_mbc_ram,                          /* AXXX, BXXX */
-    write_ram,         write_banked_ram,                       /* CXXX, DXXX */
-    write_ram,         write_high_memory,                      /* EXXX FXXX */
+    write_cart,        write_cart,                             /* AXXX, BXXX */
+    write_wram,        write_wram,                             /* CXXX, DXXX */
+    write_wram,        write_high_memory,                      /* EXXX FXXX */
 };
 
 void GB_set_write_memory_callback(GB_gameboy_t *gb, GB_write_memory_callback_t callback)
@@ -1945,7 +2014,8 @@ void GB_hdma_run(GB_gameboy_t *gb)
         gb->hdma_current_src++;
         GB_advance_cycles(gb, cycles);
         if (gb->addr_for_hdma_conflict == 0xFFFF /* || ((gb->model & ~GB_MODEL_GBP_BIT) >= GB_MODEL_AGB_B && gb->cgb_double_speed) */) {
-            uint16_t addr = (gb->hdma_current_dest++ & 0x1FFF);
+            uint16_t addr = ((gb->hdma_current_dest++ | gb->bus_faults.vram_address) & 0x1FFF);
+            byte |= gb->bus_faults.vram_data;
             gb->vram[vram_base + addr] = byte;
             // TODO: vram_write_blocked might not be the correct timing
             if (gb->vram_write_blocked /* && (gb->model & ~GB_MODEL_GBP_BIT) < GB_MODEL_AGB_B */) {
@@ -1959,7 +2029,8 @@ void GB_hdma_run(GB_gameboy_t *gb)
                 */
                 gb->addr_for_hdma_conflict &= 0x1FFF;
                 // TODO: there are *some* scenarions in single speed mode where this write doesn't happen. What's the logic?
-                uint16_t addr = (gb->hdma_current_dest & gb->addr_for_hdma_conflict & 0x1FFF);
+                uint16_t addr = (((gb->hdma_current_dest & gb->addr_for_hdma_conflict) | gb->bus_faults.vram_address) & 0x1FFF);
+                byte |= gb->bus_faults.vram_data;
                 gb->vram[vram_base + addr] = byte;
                 // TODO: vram_write_blocked might not be the correct timing
                 if (gb->vram_write_blocked /* && (gb->model & ~GB_MODEL_GBP_BIT) < GB_MODEL_AGB_B */) {
@@ -1982,5 +2053,55 @@ void GB_hdma_run(GB_gameboy_t *gb)
     gb->hdma_in_progress = false; // TODO: timing? (affects VRAM reads)
     if (!gb->cgb_double_speed) {
         GB_advance_cycles(gb, 2);
+    }
+}
+
+static void update_effective_cart_faults(GB_gameboy_t *gb)
+{
+    gb->effective_cart_address_fault = gb->bus_faults.cart_address;
+    gb->effective_cart_data_fault = gb->bus_faults.cart_data;
+    if (gb->cart_glitch_countdown) {
+        gb->effective_cart_address_fault |= gb->bus_faults.cart_glitch_address;
+        gb->effective_cart_data_fault |= gb->bus_faults.cart_glitch_data;
+    }
+}
+
+void GB_set_bus_faults(GB_gameboy_t *gb, const GB_bus_faults_t *faults)
+{
+    gb->bus_faults = *faults;
+    /* Only A0-A14 of the cartridge bus can be faulted */
+    gb->bus_faults.cart_address &= 0x7FFF;
+    gb->bus_faults.cart_glitch_address &= 0x7FFF;
+    /* WRAM and VRAM only have 13 address lines */
+    gb->bus_faults.wram_address &= 0x1FFF;
+    gb->bus_faults.vram_address &= 0x1FFF;
+    update_effective_cart_faults(gb);
+}
+
+void GB_get_bus_faults(GB_gameboy_t *gb, GB_bus_faults_t *faults)
+{
+    *faults = gb->bus_faults;
+}
+
+void GB_trigger_cart_glitch(GB_gameboy_t *gb)
+{
+    /* Timing runs in 8MHz ticks, regardless of the CPU speed mode */
+    gb->cart_glitch_countdown = (uint32_t)((uint64_t)CPU_FREQUENCY * 2 * GB_CART_GLITCH_DURATION_MS / 1000);
+    update_effective_cart_faults(gb);
+}
+
+bool GB_is_cart_glitch_active(GB_gameboy_t *gb)
+{
+    return gb->cart_glitch_countdown != 0;
+}
+
+void GB_cart_glitch_run(GB_gameboy_t *gb, unsigned cycles)
+{
+    if (gb->cart_glitch_countdown <= cycles) {
+        gb->cart_glitch_countdown = 0;
+        update_effective_cart_faults(gb);
+    }
+    else {
+        gb->cart_glitch_countdown -= cycles;
     }
 }
