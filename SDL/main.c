@@ -1366,13 +1366,13 @@ static bool get_fault_option(const char *option, unsigned max, int *argc, char *
 static void parse_bus_fault_options(int *argc, char **argv)
 {
     uint16_t value;
-    if (get_fault_option("--cart-addr-fault",        0xFFFF, argc, argv, &value)) bus_faults.cart_address = value;
+    if (get_fault_option("--cart-addr-fault",        0x7FFF, argc, argv, &value)) bus_faults.cart_address = value;
     if (get_fault_option("--cart-data-fault",        0xFF,   argc, argv, &value)) bus_faults.cart_data = value;
     if (get_fault_option("--wram-addr-fault",        0x1FFF, argc, argv, &value)) bus_faults.wram_address = value;
     if (get_fault_option("--wram-data-fault",        0xFF,   argc, argv, &value)) bus_faults.wram_data = value;
     if (get_fault_option("--vram-addr-fault",        0x1FFF, argc, argv, &value)) bus_faults.vram_address = value;
     if (get_fault_option("--vram-data-fault",        0xFF,   argc, argv, &value)) bus_faults.vram_data = value;
-    if (get_fault_option("--cart-glitch-addr-fault", 0xFFFF, argc, argv, &value)) bus_faults.cart_glitch_address = value;
+    if (get_fault_option("--cart-glitch-addr-fault", 0x7FFF, argc, argv, &value)) bus_faults.cart_glitch_address = value;
     if (get_fault_option("--cart-glitch-data-fault", 0xFF,   argc, argv, &value)) bus_faults.cart_glitch_data = value;
 }
 
@@ -1570,7 +1570,7 @@ int main(int argc, char **argv)
                         "\n"
                         "Bus fault masks are OR-ed onto the address or data of every access on the\n"
                         "respective bus, and may be given as 0x-prefixed hex, b-prefixed binary or\n"
-                        "decimal. Address masks: cart 0x0-0xFFFF, WRAM/VRAM 0x0-0x1FFF; data masks:\n"
+                        "decimal. Address masks: cart 0x0-0x7FFF, WRAM/VRAM 0x0-0x1FFF; data masks:\n"
                         "0x0-0xFF. The cart-glitch masks are applied for %d ms each time the\n"
                         "Trigger Glitch key is pressed.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
         exit(1);

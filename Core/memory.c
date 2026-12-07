@@ -483,10 +483,11 @@ static uint8_t read_wram(GB_gameboy_t *gb, uint16_t addr)
 }
 
 /* Anything reaching the cartridge edge connector goes through here. The
-   (possibly faulty) address is decoded again by the cartridge: ROM-area
-   accesses only reach the ROM/MBC while A15 is low, and SRAM-area accesses
-   (/CS asserted) only reach the RAM while the address stays in $A000-$BFFF.
-   Anything else results in no device driving the bus. */
+   (possibly faulty) address is decoded again by the cartridge. Only A0-A14
+   can be faulted, so ROM-area accesses always stay in the ROM/MBC area, while
+   SRAM-area accesses (/CS asserted) only reach the RAM while the address stays
+   in $A000-$BFFF (e.g. a stuck A14 makes it $E000-$FFFF, selecting nothing,
+   so reads see open bus and writes are dropped). */
 static uint8_t read_cart(GB_gameboy_t *gb, uint16_t addr)
 {
     if (unlikely(is_boot_rom_mapped(gb, addr))) {
@@ -2068,6 +2069,9 @@ static void update_effective_cart_faults(GB_gameboy_t *gb)
 void GB_set_bus_faults(GB_gameboy_t *gb, const GB_bus_faults_t *faults)
 {
     gb->bus_faults = *faults;
+    /* Only A0-A14 of the cartridge bus can be faulted */
+    gb->bus_faults.cart_address &= 0x7FFF;
+    gb->bus_faults.cart_glitch_address &= 0x7FFF;
     /* WRAM and VRAM only have 13 address lines */
     gb->bus_faults.wram_address &= 0x1FFF;
     gb->bus_faults.vram_address &= 0x1FFF;

@@ -16,7 +16,7 @@ void GB_write_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value);
    boot ROM, OAM, IO registers and HRAM are internal to the CPU and are never
    affected. */
 typedef struct {
-    uint16_t cart_address;          // Cartridge edge connector address lines (A0-A15)
+    uint16_t cart_address;          // Cartridge edge connector address lines (A0-A14)
     uint8_t  cart_data;             // Cartridge edge connector data lines
     uint16_t wram_address;          // CPU <-> WRAM address lines (A0-A12)
     uint8_t  wram_data;             // CPU <-> WRAM data lines
