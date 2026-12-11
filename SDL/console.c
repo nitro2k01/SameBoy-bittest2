@@ -162,6 +162,9 @@ static void cleanup(void)
     if (!no_csi) {
         printf(CSI("!p")); // reset
     }
+    /* Leave the cursor at the start of a fresh line, so the shell's prompt
+       doesn't start after our leftover "> " prompt */
+    printf("\r\n");
     fflush(stdout);
     SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), input_mode);
     SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), output_mode);
@@ -220,6 +223,9 @@ static void cleanup(void)
     if (!no_csi) {
         printf(CSI("!p")); // reset
     }
+    /* Leave the cursor at the start of a fresh line, so the shell's prompt
+       doesn't start after our leftover "> " prompt */
+    printf("\r\n");
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &terminal);
     fflush(stdout);
 }

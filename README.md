@@ -91,6 +91,10 @@ The following messages are suppressed:
 
 Messages that only appear once are still shown, such as `Illegal Opcode. Halting.`, the PPU/APU odd-mode and double-speed camera warnings, ROM loading warnings and command-line errors.
 
+### Other fixes
+
+ * When quitting, the SDL frontend's console now moves to the start of a new line. Previously, quitting while the console's `> ` prompt was showing (for example by closing the window) left the shell's prompt starting two characters in.
+
 ### Examples
 
 ```
