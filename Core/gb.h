@@ -974,7 +974,7 @@ void GB_attributed_log(GB_gameboy_t *gb, GB_log_attributes_t attributes, const c
 
 /* Quiet mode suppresses emulation-time diagnostics that a misbehaving or
    crashing ROM can trigger repeatedly (echo RAM / unused register writes,
-   illegal opcodes, odd modes, unimplemented SGB commands, etc.) */
+   LCD line warnings, unimplemented SGB commands, etc.) */
 void GB_set_quiet_mode(GB_gameboy_t *gb, bool quiet);
 bool GB_get_quiet_mode(GB_gameboy_t *gb);
 #ifdef GB_INTERNAL

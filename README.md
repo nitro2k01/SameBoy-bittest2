@@ -80,16 +80,16 @@ The default key is **G**. You can rebind it under Controls → Keyboard, and it 
 
 ### Quiet mode
 
-A program that crashes, which is a likely outcome with bus faults active, can make the emulator print large numbers of diagnostic messages. Examples are `Wrote 39 to f006 (RAM Mirror)` when a runaway stack passes through echo RAM, writes to unused hardware registers, and `Illegal Opcode. Halting.`. Pass `--quiet` (or `-q`) to suppress these emulation-time messages. Errors from loading files and from the command line are still shown.
+A program that crashes, which is a likely outcome with bus faults active, can make the emulator print large numbers of diagnostic messages. Examples are `Wrote 39 to f006 (RAM Mirror)` when a runaway stack passes through echo RAM, and writes to unused hardware registers. Pass `--quiet` (or `-q`) to suppress these repetitive emulation-time messages.
 
 The following messages are suppressed:
  * writes to echo RAM (`RAM Mirror`) and to unused hardware registers (`HW Register`)
- * illegal opcodes
- * PPU/APU odd-mode and double-speed camera warnings
  * the LCD line-rendering warning
  * unsupported HuC-3 modes
  * invalid camera register accesses
  * SGB header checksum failures and unimplemented SGB commands
+
+Messages that only appear once are still shown, such as `Illegal Opcode. Halting.`, the PPU/APU odd-mode and double-speed camera warnings, ROM loading warnings and command-line errors.
 
 ### Examples
 

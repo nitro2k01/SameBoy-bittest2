@@ -1632,7 +1632,7 @@ int main(int argc, char **argv)
                         "key is pressed.\n"
                         "\n"
                         "--quiet (-q) suppresses repetitive emulation messages that a crashing ROM can\n"
-                        "trigger, such as writes to echo RAM or unused registers and illegal opcodes.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
+                        "trigger, such as writes to echo RAM or unused hardware registers.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
         exit(1);
     }
     print_bus_faults();
