@@ -11,19 +11,33 @@ uint8_t GB_read_memory(GB_gameboy_t *gb, uint16_t addr);
 uint8_t GB_safe_read_memory(GB_gameboy_t *gb, uint16_t addr); // Without side effects
 void GB_write_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value);
 
-/* Simulated hardware bus faults. Each mask is OR-ed onto the address or data
-   of every access going through the respective external bus. Accesses to the
-   boot ROM, OAM, IO registers and HRAM are internal to the CPU and are never
-   affected. */
+/* Simulated hardware bus faults on the external buses. Accesses to the boot
+   ROM, OAM, IO registers and HRAM are internal to the CPU and are never
+   affected.
+   
+   The OR masks (cart_address, cart_data, ...) set bits on the address or data
+   of every access on the respective bus (lines stuck high).
+   The *_address_clear masks force address bits to 0 (lines stuck low); they are
+   the complement of an AND mask over the faultable bits, so that an all-zero
+   struct means "no faults".
+   
+   The effective address is (address | OR masks) & ~clear masks, so clearing
+   always takes precedence over setting. The full precedence, highest first, is:
+   intermittent AND, static AND, intermittent OR, static OR. */
 typedef struct {
-    uint16_t cart_address;          // Cartridge edge connector address lines (A0-A14)
-    uint8_t  cart_data;             // Cartridge edge connector data lines
-    uint16_t wram_address;          // CPU <-> WRAM address lines (A0-A12)
-    uint8_t  wram_data;             // CPU <-> WRAM data lines
-    uint16_t vram_address;          // VRAM address lines (A0-A12), including PPU fetches
-    uint8_t  vram_data;             // VRAM data lines, including PPU fetches
-    uint16_t cart_glitch_address;   // Intermittent cartridge address fault (active while a glitch is triggered)
-    uint8_t  cart_glitch_data;      // Intermittent cartridge data fault (active while a glitch is triggered)
+    uint16_t cart_address;          // Cartridge edge connector address lines (A0-A14), OR
+    uint8_t  cart_data;             // Cartridge edge connector data lines, OR
+    uint16_t wram_address;          // CPU <-> WRAM address lines (A0-A12), OR
+    uint8_t  wram_data;             // CPU <-> WRAM data lines, OR
+    uint16_t vram_address;          // VRAM address lines (A0-A12), including PPU fetches, OR
+    uint8_t  vram_data;             // VRAM data lines, including PPU fetches, OR
+    uint16_t cart_glitch_address;   // Intermittent cartridge address fault (active while a glitch is triggered), OR
+    uint8_t  cart_glitch_data;      // Intermittent cartridge data fault (active while a glitch is triggered), OR
+    
+    uint16_t cart_address_clear;        // Cartridge address bits forced to 0 (A0-A14)
+    uint16_t wram_address_clear;        // WRAM address bits forced to 0 (A0-A12)
+    uint16_t vram_address_clear;        // VRAM address bits forced to 0 (A0-A12)
+    uint16_t cart_glitch_address_clear; // Intermittent cartridge address bits forced to 0 (A0-A14)
 } GB_bus_faults_t;
 
 #define GB_CART_GLITCH_DURATION_MS 5

@@ -1366,6 +1366,7 @@ static bool get_fault_option(const char *option, unsigned max, int *argc, char *
 static void parse_bus_fault_options(int *argc, char **argv)
 {
     uint16_t value;
+    /* OR masks: address/data lines stuck high */
     if (get_fault_option("--cart-addr-fault",        0x7FFF, argc, argv, &value)) bus_faults.cart_address = value;
     if (get_fault_option("--cart-data-fault",        0xFF,   argc, argv, &value)) bus_faults.cart_data = value;
     if (get_fault_option("--wram-addr-fault",        0x1FFF, argc, argv, &value)) bus_faults.wram_address = value;
@@ -1374,6 +1375,48 @@ static void parse_bus_fault_options(int *argc, char **argv)
     if (get_fault_option("--vram-data-fault",        0xFF,   argc, argv, &value)) bus_faults.vram_data = value;
     if (get_fault_option("--cart-glitch-addr-fault", 0x7FFF, argc, argv, &value)) bus_faults.cart_glitch_address = value;
     if (get_fault_option("--cart-glitch-data-fault", 0xFF,   argc, argv, &value)) bus_faults.cart_glitch_data = value;
+    
+    /* AND masks: address lines stuck low. A 0 bit in the mask forces that line
+       low; bits outside the faultable range are never affected. The core takes
+       the complement (bits to clear). */
+    if (get_fault_option("--cart-addr-and-fault",        0x7FFF, argc, argv, &value)) bus_faults.cart_address_clear = ~value & 0x7FFF;
+    if (get_fault_option("--wram-addr-and-fault",        0x1FFF, argc, argv, &value)) bus_faults.wram_address_clear = ~value & 0x1FFF;
+    if (get_fault_option("--vram-addr-and-fault",        0x1FFF, argc, argv, &value)) bus_faults.vram_address_clear = ~value & 0x1FFF;
+    if (get_fault_option("--cart-glitch-addr-and-fault", 0x7FFF, argc, argv, &value)) bus_faults.cart_glitch_address_clear = ~value & 0x7FFF;
+}
+
+static void format_address_bits(uint16_t bits, char *out, size_t size)
+{
+    size_t used = 0;
+    out[0] = 0;
+    for (unsigned i = 0; i < 16; i++) {
+        if (!(bits & (1 << i))) continue;
+        used += snprintf(out + used, size - used, "%sA%u", used? ", " : "", i);
+        if (used >= size) break;
+    }
+}
+
+/* Warns when an OR mask and an AND mask affect the same bit of the same
+   address bus. The AND mask always takes precedence: intermittent AND,
+   static AND, intermittent OR, static OR. */
+static void warn_overlap(const char *or_name, uint16_t or_mask, const char *and_name, uint16_t clear_mask)
+{
+    uint16_t overlap = or_mask & clear_mask;
+    if (!overlap) return;
+    char bits[128];
+    format_address_bits(overlap, bits, sizeof(bits));
+    fprintf(stderr, "Warning: %s and %s both affect %s; %s takes precedence (bit%s forced to 0)\n",
+            or_name, and_name, bits, and_name, (overlap & (overlap - 1))? "s" : "");
+}
+
+static void warn_bus_fault_overlaps(void)
+{
+    warn_overlap("--cart-addr-fault",        bus_faults.cart_address,        "--cart-addr-and-fault",        bus_faults.cart_address_clear);
+    warn_overlap("--cart-addr-fault",        bus_faults.cart_address,        "--cart-glitch-addr-and-fault", bus_faults.cart_glitch_address_clear);
+    warn_overlap("--cart-glitch-addr-fault", bus_faults.cart_glitch_address, "--cart-addr-and-fault",        bus_faults.cart_address_clear);
+    warn_overlap("--cart-glitch-addr-fault", bus_faults.cart_glitch_address, "--cart-glitch-addr-and-fault", bus_faults.cart_glitch_address_clear);
+    warn_overlap("--wram-addr-fault",        bus_faults.wram_address,        "--wram-addr-and-fault",        bus_faults.wram_address_clear);
+    warn_overlap("--vram-addr-fault",        bus_faults.vram_address,        "--vram-addr-and-fault",        bus_faults.vram_address_clear);
 }
 
 static void print_bus_faults(void)
@@ -1381,19 +1424,23 @@ static void print_bus_faults(void)
     if (!(bus_faults.cart_address || bus_faults.cart_data ||
           bus_faults.wram_address || bus_faults.wram_data ||
           bus_faults.vram_address || bus_faults.vram_data ||
-          bus_faults.cart_glitch_address || bus_faults.cart_glitch_data)) {
+          bus_faults.cart_glitch_address || bus_faults.cart_glitch_data ||
+          bus_faults.cart_address_clear || bus_faults.wram_address_clear ||
+          bus_faults.vram_address_clear || bus_faults.cart_glitch_address_clear)) {
         return;
     }
-    fprintf(stderr, "Simulated bus faults (OR masks):\n"
-                    "  Cartridge address: $%04X  data: $%02X\n"
-                    "  WRAM address:      $%04X  data: $%02X\n"
-                    "  VRAM address:      $%04X  data: $%02X\n"
-                    "  Cartridge glitch address: $%04X  data: $%02X (%d ms per trigger)\n",
-            bus_faults.cart_address, bus_faults.cart_data,
-            bus_faults.wram_address, bus_faults.wram_data,
-            bus_faults.vram_address, bus_faults.vram_data,
-            bus_faults.cart_glitch_address, bus_faults.cart_glitch_data,
+    fprintf(stderr, "Simulated bus faults:\n"
+                    "                    address OR  address AND  data OR\n"
+                    "  Cartridge         $%04X       $%04X        $%02X\n"
+                    "  WRAM              $%04X       $%04X        $%02X\n"
+                    "  VRAM              $%04X       $%04X        $%02X\n"
+                    "  Cartridge glitch  $%04X       $%04X        $%02X  (%d ms per trigger)\n",
+            bus_faults.cart_address, ~bus_faults.cart_address_clear & 0x7FFF, bus_faults.cart_data,
+            bus_faults.wram_address, ~bus_faults.wram_address_clear & 0x1FFF, bus_faults.wram_data,
+            bus_faults.vram_address, ~bus_faults.vram_address_clear & 0x1FFF, bus_faults.vram_data,
+            bus_faults.cart_glitch_address, ~bus_faults.cart_glitch_address_clear & 0x7FFF, bus_faults.cart_glitch_data,
             GB_CART_GLITCH_DURATION_MS);
+    warn_bus_fault_overlaps();
 }
 
 static void trigger_cart_glitch(void)
@@ -1566,13 +1613,18 @@ int main(int argc, char **argv)
                         "          [--cart-addr-fault <mask>] [--cart-data-fault <mask>]\n"
                         "          [--wram-addr-fault <mask>] [--wram-data-fault <mask>]\n"
                         "          [--vram-addr-fault <mask>] [--vram-data-fault <mask>]\n"
-                        "          [--cart-glitch-addr-fault <mask>] [--cart-glitch-data-fault <mask>] <rom>\n"
+                        "          [--cart-glitch-addr-fault <mask>] [--cart-glitch-data-fault <mask>]\n"
+                        "          [--cart-addr-and-fault <mask>] [--wram-addr-and-fault <mask>]\n"
+                        "          [--vram-addr-and-fault <mask>] [--cart-glitch-addr-and-fault <mask>] <rom>\n"
                         "\n"
-                        "Bus fault masks are OR-ed onto the address or data of every access on the\n"
-                        "respective bus, and may be given as 0x-prefixed hex, b-prefixed binary or\n"
-                        "decimal. Address masks: cart 0x0-0x7FFF, WRAM/VRAM 0x0-0x1FFF; data masks:\n"
-                        "0x0-0xFF. The cart-glitch masks are applied for %d ms each time the\n"
-                        "Trigger Glitch key is pressed.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
+                        "Bus fault masks simulate address/data lines stuck high (OR) or stuck low (AND)\n"
+                        "on every access on the respective bus, and may be given as 0x-prefixed hex,\n"
+                        "b-prefixed binary or decimal. Address masks: cart 0x0-0x7FFF, WRAM/VRAM\n"
+                        "0x0-0x1FFF; data masks: 0x0-0xFF. The *-and-fault masks are AND-ed onto the\n"
+                        "address, so a 0 bit forces that address line low. AND masks take precedence\n"
+                        "over OR masks: intermittent AND, static AND, intermittent OR, static OR.\n"
+                        "The cart-glitch masks are applied for %d ms each time the Trigger Glitch\n"
+                        "key is pressed.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
         exit(1);
     }
     print_bus_faults();

@@ -861,6 +861,7 @@ struct GB_gameboy_internal_s {
         /* Simulated bus faults */
         GB_bus_faults_t bus_faults;
         uint16_t effective_cart_address_fault; // Static | intermittent (when active)
+        uint16_t effective_cart_address_clear; // Static | intermittent (when active)
         uint8_t effective_cart_data_fault;
         uint32_t cart_glitch_countdown; // In 8MHz ticks
                

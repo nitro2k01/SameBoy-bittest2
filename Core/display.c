@@ -822,10 +822,11 @@ static inline uint8_t fetcher_y(GB_gameboy_t *gb)
 }
 
 /* A PPU VRAM access through the (possibly faulty) VRAM bus. addr includes the
-   bank bit (0x2000), which is internal and not affected by address faults. */
+   bank bit (0x2000), which is internal and not affected by address faults
+   (both fault masks are limited to 0x1FFF). */
 static inline uint8_t ppu_vram(const GB_gameboy_t *gb, uint16_t addr)
 {
-    return gb->vram[addr | gb->bus_faults.vram_address] | gb->bus_faults.vram_data;
+    return gb->vram[(addr | gb->bus_faults.vram_address) & ~gb->bus_faults.vram_address_clear] | gb->bus_faults.vram_data;
 }
 
 static inline uint8_t vram_read(GB_gameboy_t *gb, uint16_t addr)

@@ -290,6 +290,18 @@ static uint8_t read_mbc_rom(GB_gameboy_t *gb, uint16_t addr)
     return gb->rom[effective_address & (gb->rom_size - 1)];
 }
 
+/* Address as seen by the WRAM and VRAM chips (13 address lines), after
+   applying the simulated stuck-high (OR) and stuck-low (AND) faults. */
+static inline uint16_t wram_chip_address(GB_gameboy_t *gb, uint16_t addr)
+{
+    return ((addr | gb->bus_faults.wram_address) & ~gb->bus_faults.wram_address_clear) & 0x1FFF;
+}
+
+static inline uint16_t vram_chip_address(GB_gameboy_t *gb, uint16_t addr)
+{
+    return ((addr | gb->bus_faults.vram_address) & ~gb->bus_faults.vram_address_clear) & 0x1FFF;
+}
+
 static uint8_t read_vram_internal(GB_gameboy_t *gb, uint16_t addr)
 {
     if (likely(!GB_is_dma_active(gb))) {
@@ -299,7 +311,7 @@ static uint8_t read_vram_internal(GB_gameboy_t *gb, uint16_t addr)
     else {
         if (unlikely((gb->dma_current_dest & 0xE000) == 0x8000)) {
             // TODO: verify conflict behavior
-            return gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+            return gb->cpu_vram_bus = gb->vram[vram_chip_address(gb, addr) + (gb->cgb_vram_bank? 0x2000 : 0)];
         }
     }
     
@@ -322,7 +334,7 @@ static uint8_t read_vram_internal(GB_gameboy_t *gb, uint16_t addr)
             else if (gb->last_tile_data_address & 0x1000) {
                 if (gb->model >= GB_MODEL_CGB_E) {
                     uint8_t ret = gb->cpu_vram_bus;
-                    gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+                    gb->cpu_vram_bus = gb->vram[vram_chip_address(gb, addr) + (gb->cgb_vram_bank? 0x2000 : 0)];
                     return ret;
                 }
                 return gb->cpu_vram_bus;
@@ -332,7 +344,7 @@ static uint8_t read_vram_internal(GB_gameboy_t *gb, uint16_t addr)
             }
         }
     }
-    return gb->cpu_vram_bus = gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)];
+    return gb->cpu_vram_bus = gb->vram[vram_chip_address(gb, addr) + (gb->cgb_vram_bank? 0x2000 : 0)];
 }
 
 static uint8_t read_vram(GB_gameboy_t *gb, uint16_t addr)
@@ -477,7 +489,7 @@ static uint8_t read_banked_ram(GB_gameboy_t *gb, uint16_t addr)
    access can never turn into an OAM/IO/HRAM access. */
 static uint8_t read_wram(GB_gameboy_t *gb, uint16_t addr)
 {
-    addr = (addr | gb->bus_faults.wram_address) & 0x1FFF;
+    addr = wram_chip_address(gb, addr);
     uint8_t ret = (addr & 0x1000)? read_banked_ram(gb, addr) : read_ram(gb, addr);
     return ret | gb->bus_faults.wram_data;
 }
@@ -486,15 +498,16 @@ static uint8_t read_wram(GB_gameboy_t *gb, uint16_t addr)
    (possibly faulty) address is decoded again by the cartridge. Only A0-A14
    can be faulted, so ROM-area accesses always stay in the ROM/MBC area, while
    SRAM-area accesses (/CS asserted) only reach the RAM while the address stays
-   in $A000-$BFFF (e.g. a stuck A14 makes it $E000-$FFFF, selecting nothing,
-   so reads see open bus and writes are dropped). */
+   in $A000-$BFFF (e.g. A14 stuck high makes it $E000-$FFFF and A13 stuck low
+   makes it $8000-$9FFF, both selecting nothing, so reads see open bus and
+   writes are dropped). */
 static uint8_t read_cart(GB_gameboy_t *gb, uint16_t addr)
 {
     if (unlikely(is_boot_rom_mapped(gb, addr))) {
         return gb->boot_rom[addr]; // Internal to the CPU
     }
     
-    uint16_t effective_addr = addr | gb->effective_cart_address_fault;
+    uint16_t effective_addr = (addr | gb->effective_cart_address_fault) & ~gb->effective_cart_address_clear;
     uint8_t ret;
     if (addr < 0x8000 && effective_addr < 0x4000) {
         ret = read_cart_rom0(gb, effective_addr);
@@ -1065,7 +1078,7 @@ static void write_vram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
         //GB_log(gb, "Wrote %02x to %04x (VRAM) during mode 3\n", value, addr);
         return;
     }
-    gb->vram[((addr | gb->bus_faults.vram_address) & 0x1FFF) + (gb->cgb_vram_bank? 0x2000 : 0)] = value | gb->bus_faults.vram_data;
+    gb->vram[vram_chip_address(gb, addr) + (gb->cgb_vram_bank? 0x2000 : 0)] = value | gb->bus_faults.vram_data;
 }
 
 static bool huc3_write(GB_gameboy_t *gb, uint8_t value)
@@ -1373,7 +1386,7 @@ static void write_banked_ram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 
 static void write_wram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 {
-    addr = (addr | gb->bus_faults.wram_address) & 0x1FFF;
+    addr = wram_chip_address(gb, addr);
     value |= gb->bus_faults.wram_data;
     if (addr & 0x1000) {
         write_banked_ram(gb, addr, value);
@@ -1385,7 +1398,7 @@ static void write_wram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 
 static void write_cart(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 {
-    uint16_t effective_addr = addr | gb->effective_cart_address_fault;
+    uint16_t effective_addr = (addr | gb->effective_cart_address_fault) & ~gb->effective_cart_address_clear;
     value |= gb->effective_cart_data_fault;
     if (addr < 0x8000 && effective_addr < 0x8000) {
         write_mbc(gb, effective_addr, value);
@@ -2014,7 +2027,7 @@ void GB_hdma_run(GB_gameboy_t *gb)
         gb->hdma_current_src++;
         GB_advance_cycles(gb, cycles);
         if (gb->addr_for_hdma_conflict == 0xFFFF /* || ((gb->model & ~GB_MODEL_GBP_BIT) >= GB_MODEL_AGB_B && gb->cgb_double_speed) */) {
-            uint16_t addr = ((gb->hdma_current_dest++ | gb->bus_faults.vram_address) & 0x1FFF);
+            uint16_t addr = vram_chip_address(gb, gb->hdma_current_dest++);
             byte |= gb->bus_faults.vram_data;
             gb->vram[vram_base + addr] = byte;
             // TODO: vram_write_blocked might not be the correct timing
@@ -2029,7 +2042,7 @@ void GB_hdma_run(GB_gameboy_t *gb)
                 */
                 gb->addr_for_hdma_conflict &= 0x1FFF;
                 // TODO: there are *some* scenarions in single speed mode where this write doesn't happen. What's the logic?
-                uint16_t addr = (((gb->hdma_current_dest & gb->addr_for_hdma_conflict) | gb->bus_faults.vram_address) & 0x1FFF);
+                uint16_t addr = vram_chip_address(gb, gb->hdma_current_dest & gb->addr_for_hdma_conflict);
                 byte |= gb->bus_faults.vram_data;
                 gb->vram[vram_base + addr] = byte;
                 // TODO: vram_write_blocked might not be the correct timing
@@ -2058,10 +2071,15 @@ void GB_hdma_run(GB_gameboy_t *gb)
 
 static void update_effective_cart_faults(GB_gameboy_t *gb)
 {
+    /* Applied as (addr | OR) & ~clear, so any clear (AND) mask wins over any OR
+       mask, which gives the precedence intermittent AND, static AND,
+       intermittent OR, static OR. */
     gb->effective_cart_address_fault = gb->bus_faults.cart_address;
+    gb->effective_cart_address_clear = gb->bus_faults.cart_address_clear;
     gb->effective_cart_data_fault = gb->bus_faults.cart_data;
     if (gb->cart_glitch_countdown) {
         gb->effective_cart_address_fault |= gb->bus_faults.cart_glitch_address;
+        gb->effective_cart_address_clear |= gb->bus_faults.cart_glitch_address_clear;
         gb->effective_cart_data_fault |= gb->bus_faults.cart_glitch_data;
     }
 }
@@ -2072,9 +2090,13 @@ void GB_set_bus_faults(GB_gameboy_t *gb, const GB_bus_faults_t *faults)
     /* Only A0-A14 of the cartridge bus can be faulted */
     gb->bus_faults.cart_address &= 0x7FFF;
     gb->bus_faults.cart_glitch_address &= 0x7FFF;
+    gb->bus_faults.cart_address_clear &= 0x7FFF;
+    gb->bus_faults.cart_glitch_address_clear &= 0x7FFF;
     /* WRAM and VRAM only have 13 address lines */
     gb->bus_faults.wram_address &= 0x1FFF;
     gb->bus_faults.vram_address &= 0x1FFF;
+    gb->bus_faults.wram_address_clear &= 0x1FFF;
+    gb->bus_faults.vram_address_clear &= 0x1FFF;
     update_effective_cart_faults(gb);
 }
 
