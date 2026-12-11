@@ -23,6 +23,7 @@
 
 static bool stop_on_start = false;
 static GB_bus_faults_t bus_faults;
+static bool quiet_mode = false;
 static void trigger_cart_glitch(void);
 GB_gameboy_t gb;
 static bool paused = false;
@@ -1207,6 +1208,7 @@ restart:;
         GB_debugger_set_reload_callback(&gb, debugger_reload_callback);
     }
     GB_set_bus_faults(&gb, &bus_faults);
+    GB_set_quiet_mode(&gb, quiet_mode);
     if (stop_on_start) {
         stop_on_start = false;
         GB_debugger_break(&gb);
@@ -1605,11 +1607,14 @@ int main(int argc, char **argv)
     bool fullscreen = get_arg_flag("--fullscreen", &argc, argv) || get_arg_flag("-f", &argc, argv);
     bool nogl = get_arg_flag("--nogl", &argc, argv);
     stop_on_start = get_arg_flag("--stop-debugger", &argc, argv) || get_arg_flag("-s", &argc, argv);
+    /* Evaluate both spellings so both are removed from argv */
+    quiet_mode = get_arg_flag("--quiet", &argc, argv);
+    quiet_mode = get_arg_flag("-q", &argc, argv) || quiet_mode;
     parse_bus_fault_options(&argc, argv);
 
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
         fprintf(stderr, "SameBoy v" GB_VERSION "\n");
-        fprintf(stderr, "Usage: %s [--fullscreen|-f] [--nogl] [--stop-debugger|-s] [--model <model>]\n"
+        fprintf(stderr, "Usage: %s [--fullscreen|-f] [--nogl] [--stop-debugger|-s] [--quiet|-q] [--model <model>]\n"
                         "          [--cart-addr-fault <mask>] [--cart-data-fault <mask>]\n"
                         "          [--wram-addr-fault <mask>] [--wram-data-fault <mask>]\n"
                         "          [--vram-addr-fault <mask>] [--vram-data-fault <mask>]\n"
@@ -1624,7 +1629,10 @@ int main(int argc, char **argv)
                         "address, so a 0 bit forces that address line low. AND masks take precedence\n"
                         "over OR masks: intermittent AND, static AND, intermittent OR, static OR.\n"
                         "The cart-glitch masks are applied for %d ms each time the Trigger Glitch\n"
-                        "key is pressed.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
+                        "key is pressed.\n"
+                        "\n"
+                        "--quiet (-q) suppresses repetitive emulation messages that a crashing ROM can\n"
+                        "trigger, such as writes to echo RAM or unused registers and illegal opcodes.\n", argv[0], GB_CART_GLITCH_DURATION_MS);
         exit(1);
     }
     print_bus_faults();

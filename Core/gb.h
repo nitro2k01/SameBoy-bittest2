@@ -864,6 +864,7 @@ struct GB_gameboy_internal_s {
         uint16_t effective_cart_address_clear; // Static | intermittent (when active)
         uint8_t effective_cart_data_fault;
         uint32_t cart_glitch_countdown; // In 8MHz ticks
+        bool quiet_mode;
                
         /* Thread safety (debug only) */
         void *running_thread_id;
@@ -970,6 +971,16 @@ void GB_set_rendering_disabled(GB_gameboy_t *gb, bool disabled);
     
 void GB_log(GB_gameboy_t *gb, const char *fmt, ...) __printflike(2, 3);
 void GB_attributed_log(GB_gameboy_t *gb, GB_log_attributes_t attributes, const char *fmt, ...) __printflike(3, 4);
+
+/* Quiet mode suppresses emulation-time diagnostics that a misbehaving or
+   crashing ROM can trigger repeatedly (echo RAM / unused register writes,
+   illegal opcodes, odd modes, unimplemented SGB commands, etc.) */
+void GB_set_quiet_mode(GB_gameboy_t *gb, bool quiet);
+bool GB_get_quiet_mode(GB_gameboy_t *gb);
+#ifdef GB_INTERNAL
+#define GB_runtime_log(gb, ...) do { if (!(gb)->quiet_mode) GB_log(gb, __VA_ARGS__); } while (0)
+#define GB_runtime_attributed_log(gb, attributes, ...) do { if (!(gb)->quiet_mode) GB_attributed_log(gb, attributes, __VA_ARGS__); } while (0)
+#endif
 
 uint32_t *GB_get_pixels_output(GB_gameboy_t *gb);
 void GB_set_border_mode(GB_gameboy_t *gb, GB_border_mode_t border_mode);

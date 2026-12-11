@@ -78,6 +78,19 @@ The intermittent cartridge faults simulate briefly dislodging the cartridge. Eac
 
 The default key is **G**. You can rebind it under Controls → Keyboard, and it can also be mapped to a gamepad button. Holding the key down doesn't retrigger it.
 
+### Quiet mode
+
+A program that crashes, which is a likely outcome with bus faults active, can make the emulator print large numbers of diagnostic messages. Examples are `Wrote 39 to f006 (RAM Mirror)` when a runaway stack passes through echo RAM, writes to unused hardware registers, and `Illegal Opcode. Halting.`. Pass `--quiet` (or `-q`) to suppress these emulation-time messages. Errors from loading files and from the command line are still shown.
+
+The following messages are suppressed:
+ * writes to echo RAM (`RAM Mirror`) and to unused hardware registers (`HW Register`)
+ * illegal opcodes
+ * PPU/APU odd-mode and double-speed camera warnings
+ * the LCD line-rendering warning
+ * unsupported HuC-3 modes
+ * invalid camera register accesses
+ * SGB header checksum failures and unimplemented SGB commands
+
 ### Examples
 
 ```
@@ -85,9 +98,10 @@ sameboy --cart-addr-fault 0x0040 game.gb
 sameboy --wram-data-fault b00000001 --vram-addr-fault 0x0100 game.gbc
 sameboy --cart-glitch-addr-fault 0x7FFF --cart-glitch-data-fault 0xFF game.gb
 sameboy --cart-addr-and-fault 0x7FDF --wram-addr-and-fault b1111111111110 game.gb
+sameboy -q --cart-glitch-data-fault 0xFF game.gb
 ```
 
-The command-line switches and the Trigger Glitch input are only available in the SDL frontend. The fault simulation itself lives in the core and is exposed through the `GB_bus_faults_t` struct (AND masks are stored there as `*_address_clear`, the bits to force low) and `GB_set_bus_faults()`, `GB_get_bus_faults()`, `GB_trigger_cart_glitch()` and `GB_is_cart_glitch_active()` in `Core/memory.h`.
+The command-line switches and the Trigger Glitch input are only available in the SDL frontend. The fault simulation itself lives in the core and is exposed through the `GB_bus_faults_t` struct (AND masks are stored there as `*_address_clear`, the bits to force low) and `GB_set_bus_faults()`, `GB_get_bus_faults()`, `GB_trigger_cart_glitch()` and `GB_is_cart_glitch_active()` in `Core/memory.h`. Quiet mode is `GB_set_quiet_mode()` in `Core/gb.h`.
 
 ## Compatibility
 SameBoy passes all of [blargg's test ROMs](http://gbdev.gg8.se/wiki/articles/Test_ROMs#Blargg.27s_tests), all of [mooneye-gb's](https://github.com/Gekkio/mooneye-gb) tests (Some tests require the original boot ROMs), and all of [Wilbert Pol's tests](https://github.com/wilbertpol/mooneye-gb/tree/master/tests/acceptance). SameBoy should work with most games and demos, please [report](https://github.com/LIJI32/SameBoy/issues/new) any broken ROM. The latest results for SameBoy's automatic tester are available [here](https://sameboy.github.io/automation/).

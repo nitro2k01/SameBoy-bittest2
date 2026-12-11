@@ -156,7 +156,7 @@ void GB_camera_write_register(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 
         if (!(value & 1) && (gb->camera_registers[GB_CAMERA_SHOOT_AND_1D_FLAGS] & 1)) {
             /* We don't support cancelling a camera shoot */
-            GB_attributed_log(gb, GB_LOG_WARNING, "ROM attempted to cancel camera shoot, which is currently not supported. The camera shoot will not be cancelled.\n");
+            GB_runtime_attributed_log(gb, GB_LOG_WARNING, "ROM attempted to cancel camera shoot, which is currently not supported. The camera shoot will not be cancelled.\n");
             value |= 1;
         }
 
@@ -164,7 +164,7 @@ void GB_camera_write_register(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
     }
     else {
         if (addr >= 0x36) {
-            GB_attributed_log(gb, GB_LOG_WARNING, "Wrote invalid camera register %02x: %2x\n", addr, value);
+            GB_runtime_attributed_log(gb, GB_LOG_WARNING, "Wrote invalid camera register %02x: %2x\n", addr, value);
             return;
         }
         gb->camera_registers[addr] = value;

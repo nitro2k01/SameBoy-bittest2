@@ -39,6 +39,16 @@ void GB_attributed_log(GB_gameboy_t *gb, GB_log_attributes_t attributes, const c
     va_end(args);
 }
 
+void GB_set_quiet_mode(GB_gameboy_t *gb, bool quiet)
+{
+    gb->quiet_mode = quiet;
+}
+
+bool GB_get_quiet_mode(GB_gameboy_t *gb)
+{
+    return gb->quiet_mode;
+}
+
 void GB_log(GB_gameboy_t *gb, const char *fmt, ...)
 {
     va_list args;

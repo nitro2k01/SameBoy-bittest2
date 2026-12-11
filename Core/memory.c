@@ -386,7 +386,7 @@ static uint8_t read_mbc_ram(GB_gameboy_t *gb, uint16_t addr)
             case 0xE: // IR mode
                 return gb->effective_ir_input; // TODO: What are the other bits?
             default:
-                GB_attributed_log(gb, GB_LOG_WARNING, "Unsupported HuC-3 mode %x read: %04x\n", gb->huc3.mode, addr);
+                GB_runtime_attributed_log(gb, GB_LOG_WARNING, "Unsupported HuC-3 mode %x read: %04x\n", gb->huc3.mode, addr);
                 return 1; // TODO: What happens in this case?
             case 0: // TODO: R/O RAM? (or is it disabled?)
             case 0xA: // RAM
@@ -1447,7 +1447,7 @@ static void write_oam(GB_gameboy_t *gb, uint8_t addr, uint8_t value)
 static void write_high_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
 {
     if (addr < 0xFE00) {
-        GB_log(gb, "Wrote %02x to %04x (RAM Mirror)\n", value, addr);
+        GB_runtime_log(gb, "Wrote %02x to %04x (RAM Mirror)\n", value, addr);
         write_wram(gb, addr, value);
         return;
     }
@@ -1864,7 +1864,7 @@ static void write_high_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
                     GB_apu_write(gb, addr & 0xFF, value);
                     return;
                 }
-                GB_log(gb, "Wrote %02x to %04x (HW Register)\n", value, addr);
+                GB_runtime_log(gb, "Wrote %02x to %04x (HW Register)\n", value, addr);
                 return;
         }
     }
