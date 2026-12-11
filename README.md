@@ -57,7 +57,7 @@ This fork can simulate hardware faults in the external address and data buses, f
 
 AND masks only cover the faultable address lines. For example, `--cart-addr-and-fault 0x7FFE` forces A0 low and leaves A15 untouched. If an AND option isn't given, no lines are forced low.
 
-Masks can be written as hexadecimal with a `0x` prefix (`0x10`), binary with a `b` prefix (`b10000`, or `0b10000`), or plain decimal. An invalid or out-of-range value stops the program with an error message. At startup, the active masks are printed to the terminal.
+Masks can be written as hexadecimal with a `0x` prefix (`0x10`), binary with a `b` prefix (`b10000`, or `0b10000`), or plain decimal. Binary values may use underscores as digit separators, for example `b111_1111_1111_1110`. Underscores are expected on nibble boundaries, every 4 bits counted from the right. An underscore anywhere else is still accepted, but a warning is printed along with the value that was used. An invalid or out-of-range value stops the program with an error message. At startup, the active masks are printed to the terminal.
 
 ### Precedence and overlap warnings
 

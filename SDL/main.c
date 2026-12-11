@@ -1352,11 +1352,42 @@ static uint16_t parse_fault_mask(const char *option, const char *value, unsigned
     
     char *end = NULL;
     unsigned long mask = 0;
-    if (*digits && *digits != '-' && *digits != '+') {
+    if (base == 2) {
+        /* Binary allows underscores as digit separators, e.g. b111_1111_1111_1111.
+           They are expected on nibble boundaries, counted from the least
+           significant bit; elsewhere they are accepted with a warning. */
+        unsigned total_digits = 0;
+        bool valid = true;
+        for (const char *c = digits; *c; c++) {
+            if (*c == '0' || *c == '1') total_digits++;
+            else if (*c != '_') valid = false;
+        }
+        if (valid && total_digits) {
+            unsigned digits_seen = 0;
+            bool misplaced_underscore = false;
+            for (const char *c = digits; *c; c++) {
+                if (*c == '_') {
+                    if ((total_digits - digits_seen) % 4) {
+                        misplaced_underscore = true;
+                    }
+                    continue;
+                }
+                digits_seen++;
+                mask = (mask << 1) | (*c - '0');
+                if (mask > max) break; // Out of range, reported below
+            }
+            if (misplaced_underscore && mask <= max) {
+                fprintf(stderr, "Warning: '%s' for %s has an underscore that is not on a nibble boundary (every 4 bits, counted from the right); using value 0x%lX\n",
+                        value, option, mask);
+            }
+            end = (char *)""; // Fully parsed
+        }
+    }
+    else if (*digits && *digits != '-' && *digits != '+') {
         mask = strtoul(digits, &end, base);
     }
     if (!end || *end || mask > max) {
-        fprintf(stderr, "Invalid value '%s' for %s: expected a mask between 0x0 and 0x%X (0x-prefixed hex, b-prefixed binary, or decimal)\n",
+        fprintf(stderr, "Invalid value '%s' for %s: expected a mask between 0x0 and 0x%X (0x-prefixed hex, b-prefixed binary with optional _ separators, or decimal)\n",
                 value, option, max);
         exit(1);
     }
@@ -1624,7 +1655,8 @@ int main(int argc, char **argv)
                         "\n"
                         "Bus fault masks simulate address/data lines stuck high (OR) or stuck low (AND)\n"
                         "on every access on the respective bus, and may be given as 0x-prefixed hex,\n"
-                        "b-prefixed binary or decimal. Address masks: cart 0x0-0x7FFF, WRAM/VRAM\n"
+                        "b-prefixed binary (with optional _ separators, e.g. b111_1111_1111_1111) or\n"
+                        "decimal. Address masks: cart 0x0-0x7FFF, WRAM/VRAM\n"
                         "0x0-0x1FFF; data masks: 0x0-0xFF. The *-and-fault masks are AND-ed onto the\n"
                         "address, so a 0 bit forces that address line low. AND masks take precedence\n"
                         "over OR masks: intermittent AND, static AND, intermittent OR, static OR.\n"
